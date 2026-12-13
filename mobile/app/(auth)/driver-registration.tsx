@@ -1,344 +1,297 @@
-
-import { Ionicons } from "@expo/vector-icons";
-import { Picker } from "@react-native-picker/picker";
-import * as ImagePicker from "expo-image-picker";
-import { Link, useRouter } from "expo-router";
 import { useState } from "react";
-
 import {
-  Alert,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
+  View,
   Text,
   TextInput,
-  View,
+  ScrollView,
+  Pressable,
+  StyleSheet,
+  Image,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 
-import { SafeAreaView } from "react-native-safe-area-context";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Picker } from "@react-native-picker/picker";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { File } from "expo-file-system";
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL;
+
+// UploadBox prop types
+type UploadBoxProps = {
+  title: string;
+  image: string | null;
+  onPress: () => void;
+};
 
 export default function DriverRegistration() {
   const router = useRouter();
 
-  // Driver information
-  const [licenceNumber, setLicenceNumber] = useState("");
-  const [licencePhoto, setLicencePhoto] = useState<string | null>(null);
-
-  // Vehicle information
-  const [vehicleType, setVehicleType] = useState("");
-  const [vehicleBrand, setVehicleBrand] = useState("");
-  const [vehicleModel, setVehicleModel] = useState("");
+  // Form states
+  const [licenseNumber, setLicenseNumber] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
-  const [vehicleColor, setVehicleColor] = useState("");
+  const [vehicleName, setVehicleName] = useState("");
+  const [vehicleType, setVehicleType] = useState("");
   const [totalSeats, setTotalSeats] = useState("");
-  const [vehiclePhoto, setVehiclePhoto] = useState<string | null>(null);
 
-  // Pick image from gallery
-  const pickImage = async (
-    setImage: (uri: string | null) => void
-  ) => {
-    const permission =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
+  // Image states
+  const [licensePhoto, setLicensePhoto] = useState<string | null>(null);
+  const [blueBookPhoto, setBlueBookPhoto] = useState<string | null>(null);
 
-    if (!permission.granted) {
-      Alert.alert(
-        "Permission Required",
-        "Please allow gallery access to upload photos."
-      );
-      return;
-    }
+  const [loading, setLoading] = useState(false);
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
+  // Select image from gallery
+  const pickImage = async (setImage: (uri: string) => void) => {
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-    if (!result.canceled) {
-      setImage(result.assets[0].uri);
+      if (!permission.granted) {
+        Alert.alert("Permission Required", "Allow gallery access.");
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.7,
+      });
+
+      if (!result.canceled) {
+        setImage(result.assets[0].uri);
+      }
+    } catch (error) {
+      Alert.alert("Error", "Unable to open gallery.");
+      console.log(error);
     }
   };
 
-  // Remove selected image
-  const removeImage = (setImage: (uri: string | null) => void) => {
-    setImage(null);
-  };
-
-  // Submit form
-  const handleSubmit = () => {
+  // Submit driver application
+  const handleSubmit = async () => {
     if (
-      !licenceNumber.trim() ||
-      !vehicleType ||
-      !vehicleBrand.trim() ||
-      !vehicleModel.trim() ||
+      !licenseNumber.trim() ||
       !vehicleNumber.trim() ||
-      !vehicleColor.trim() ||
+      !vehicleName.trim() ||
+      !vehicleType ||
       !totalSeats.trim() ||
-      !licencePhoto ||
-      !vehiclePhoto
+      !licensePhoto ||
+      !blueBookPhoto
     ) {
       Alert.alert(
-        "Missing Details",
-        "Please complete all fields and upload both photos."
+        "Missing Information",
+        "Please complete all fields and upload both photos.",
       );
       return;
     }
 
     const seats = Number(totalSeats);
 
-    if (!Number.isInteger(seats) || seats < 2 || seats > 20) {
-      Alert.alert(
-        "Invalid Seats",
-        "Enter a valid total vehicle seat capacity."
-      );
+    if (!Number.isInteger(seats) || seats < 2) {
+      Alert.alert("Invalid Seats", "Enter a valid number of seats.");
       return;
     }
 
-    Alert.alert(
-      "Details Validated",
-      "Your driver registration details are ready to be submitted."
-    );
+    try {
+      setLoading(true);
 
-    // Backend submission will be added here.
+      // Get user ID from AsyncStorage
+      const userId = await AsyncStorage.getItem("userId");
+
+      if (!userId) {
+        Alert.alert("Error", "User ID not found. Please sign up again.");
+        return;
+      }
+
+      // Prepare form data
+      const formData = new FormData();
+
+      formData.append("userId", userId);
+      formData.append("licenseNumber", licenseNumber.trim());
+      formData.append("vehicleNumber", vehicleNumber.trim());
+      formData.append("vehicleName", vehicleName.trim());
+      formData.append("vehicleType", vehicleType);
+      formData.append("totalSeats", String(seats));
+
+      // Get image information
+      const addImage = (key: string, uri: string) => {
+        const file = new File(uri);
+        formData.append(key, file);
+      };
+
+      addImage("licensePhoto", licensePhoto);
+      addImage("blueBookPhoto", blueBookPhoto);
+
+      // Send data to backend
+      const response = await fetch(`${API_URL}/api/driver/register`, {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Registration failed.");
+      }
+
+      Alert.alert(
+        "Success",
+        data.message || "Driver application submitted successfully!",
+        [
+          {
+            text: "OK",
+            onPress: () => router.replace("/"),
+          },
+        ],
+      );
+
+    } catch (error: any) {
+      console.log("Driver registration error:", error);
+      Alert.alert("Error", error.message || "Unable to submit application.");
+    } finally {
+      setLoading(false);
+    }
   };
 
+  // Reusable image upload box
+  const UploadBox = ({ title, image, onPress }: UploadBoxProps) => (
+    <View style={styles.uploadContainer}>
+      <Text style={styles.label}>{title}</Text>
+
+      <Pressable style={styles.uploadButton} onPress={onPress}>
+        {image ? (
+          <View style={styles.imagePreviewContainer}>
+            <Image source={{ uri: image }} style={styles.preview} />
+
+            <View style={styles.changeImage}>
+              <Ionicons name="camera-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.changeImageText}>Change Photo</Text>
+            </View>
+          </View>
+        ) : (
+          <>
+            <Ionicons name="cloud-upload-outline" size={25} color="#003585" />
+            <Text style={styles.uploadText}>Choose Photo</Text>
+            <Text style={styles.uploadHint}>
+              Select an image from your gallery
+            </Text>
+          </>
+        )}
+      </Pressable>
+    </View>
+  );
+
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={0}
-      >
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.scrollContent}
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <Pressable style={styles.backButton} onPress={() => router.back()}>
+          <Ionicons name="arrow-back" size={22} color="#003585" />
+        </Pressable>
+
+        <Text style={styles.heading}>Driver Registration</Text>
+      </View>
+
+      <Text style={styles.subtitle}>
+        Provide your license and vehicle details.
+      </Text>
+
+      {/* Driver Details */}
+      <Text style={styles.sectionTitle}>Driver Details</Text>
+
+      <Text style={styles.label}>License Number</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="Enter license number"
+        placeholderTextColor="#999999"
+        value={licenseNumber}
+        onChangeText={setLicenseNumber}
+      />
+
+      <UploadBox
+        title="License Photo"
+        image={licensePhoto}
+        onPress={() => pickImage(setLicensePhoto)}
+      />
+
+      {/* Vehicle Details */}
+      <Text style={styles.sectionTitle}>Vehicle Details</Text>
+
+      <Text style={styles.label}>Vehicle Number</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="e.g. BA 2 PA 1234"
+        placeholderTextColor="#999999"
+        value={vehicleNumber}
+        onChangeText={setVehicleNumber}
+        autoCapitalize="characters"
+      />
+
+      <Text style={styles.label}>Vehicle Name (Make & Model)</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="e.g. Toyota Corolla"
+        placeholderTextColor="#999999"
+        value={vehicleName}
+        onChangeText={setVehicleName}
+      />
+
+      <Text style={styles.label}>Vehicle Type</Text>
+      <View style={styles.pickerContainer}>
+        <Picker
+          selectedValue={vehicleType}
+          onValueChange={setVehicleType}
+          style={styles.picker}
         >
-          {/* Header */}
-          <Pressable
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
-            <Ionicons name="arrow-back" size={24} color="#003585" />
-          </Pressable>
+          <Picker.Item label="Select vehicle type" value="" color="#999999" />
+          <Picker.Item label="Bike" value="Bike" />
+          <Picker.Item label="Scooter" value="Scooter" />
+          <Picker.Item label="Car" value="Car" />
+          <Picker.Item label="SUV" value="SUV" />
+          <Picker.Item label="MPV" value="MPV" />
+        </Picker>
+      </View>
 
-          <Text style={styles.heading}>Driver Registration</Text>
+      <Text style={styles.label}>Total Seats (Including Driver)</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="e.g. 5"
+        placeholderTextColor="#999999"
+        keyboardType="numeric"
+        value={totalSeats}
+        onChangeText={setTotalSeats}
+      />
 
-          <Text style={styles.subtitle}>
-            Add your driving and vehicle details to offer rides.
-          </Text>
+      <UploadBox
+        title="Blue Book Photo"
+        image={blueBookPhoto}
+        onPress={() => pickImage(setBlueBookPhoto)}
+      />
 
-          {/* Driving Licence */}
-          <Text style={styles.sectionTitle}>Driving Licence</Text>
-
-          <Text style={styles.label}>Licence Number</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="Enter licence number"
-            placeholderTextColor="#999"
-            value={licenceNumber}
-            onChangeText={setLicenceNumber}
-            autoCapitalize="characters"
-          />
-
-          {/* Licence Photo */}
-          <Text style={styles.label}>Driving Licence Photo</Text>
-
-          <Pressable
-            style={styles.uploadBox}
-            onPress={() => pickImage(setLicencePhoto)}
-          >
-            {licencePhoto ? (
-              <Image
-                source={{ uri: licencePhoto }}
-                style={styles.previewImage}
-              />
-            ) : (
-              <>
-                <Ionicons
-                  name="cloud-upload-outline"
-                  size={27}
-                  color="#003585"
-                />
-                <Text style={styles.uploadText}>
-                  Upload Driving Licence
-                </Text>
-                <Text style={styles.uploadHint}>
-                  Tap to select photo
-                </Text>
-              </>
-            )}
-          </Pressable>
-
-          {licencePhoto && (
-            <View style={styles.imageActions}>
-              <Pressable onPress={() => pickImage(setLicencePhoto)}>
-                <Text style={styles.changeText}>Change Photo</Text>
-              </Pressable>
-
-              <Pressable onPress={() => removeImage(setLicencePhoto)}>
-                <Text style={styles.removeText}>Remove</Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* Vehicle Details */}
-          <Text style={styles.sectionTitle}>Vehicle Details</Text>
-
-          <Text style={styles.label}>Vehicle Type</Text>
-
-          <View style={styles.pickerContainer}>
-            <Picker
-              selectedValue={vehicleType}
-              onValueChange={(itemValue) => setVehicleType(itemValue)}
-              style={styles.picker}
-            >
-              <Picker.Item
-                label="Select vehicle type"
-                value=""
-                color="#999"
-              />
-              <Picker.Item label="Car" value="Car" />
-              <Picker.Item label="Motorcycle" value="Motorcycle" />
-              <Picker.Item label="Scooter" value="Scooter" />
-              <Picker.Item label="Other" value="Other" />
-            </Picker>
-          </View>
-
-          {/* Vehicle Brand */}
-          <Text style={styles.label}>Vehicle Brand</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. Hyundai, Honda, Suzuki"
-            placeholderTextColor="#999"
-            value={vehicleBrand}
-            onChangeText={setVehicleBrand}
-          />
-
-          {/* Vehicle Model */}
-          <Text style={styles.label}>Vehicle Model</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. i20, Dio, Pulsar"
-            placeholderTextColor="#999"
-            value={vehicleModel}
-            onChangeText={setVehicleModel}
-          />
-
-          {/* Registration Number */}
-          <Text style={styles.label}>Vehicle Registration Number</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="Enter vehicle number"
-            placeholderTextColor="#999"
-            value={vehicleNumber}
-            onChangeText={setVehicleNumber}
-            autoCapitalize="characters"
-          />
-
-          {/* Vehicle Color */}
-          <Text style={styles.label}>Vehicle Colour</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. White, Black, Red"
-            placeholderTextColor="#999"
-            value={vehicleColor}
-            onChangeText={setVehicleColor}
-          />
-
-          {/* Total Seats */}
-          <Text style={styles.label}>Total Vehicle Seats</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="Enter total seats including driver"
-            placeholderTextColor="#999"
-            keyboardType="number-pad"
-            value={totalSeats}
-            onChangeText={setTotalSeats}
-          />
-
-          <Text style={styles.helperText}>
-            Enter the total seating capacity of your vehicle, including
-            the driver's seat.
-          </Text>
-
-          {/* Vehicle Photo */}
-          <Text style={styles.label}>Vehicle Photo</Text>
-
-          <Pressable
-            style={styles.uploadBox}
-            onPress={() => pickImage(setVehiclePhoto)}
-          >
-            {vehiclePhoto ? (
-              <Image
-                source={{ uri: vehiclePhoto }}
-                style={styles.previewImage}
-              />
-            ) : (
-              <>
-                <Ionicons
-                  name="camera-outline"
-                  size={27}
-                  color="#003585"
-                />
-                <Text style={styles.uploadText}>
-                  Upload Vehicle Photo
-                </Text>
-                <Text style={styles.uploadHint}>
-                  Tap to select photo
-                </Text>
-              </>
-            )}
-          </Pressable>
-
-          {vehiclePhoto && (
-            <View style={styles.imageActions}>
-              <Pressable onPress={() => pickImage(setVehiclePhoto)}>
-                <Text style={styles.changeText}>Change Photo</Text>
-              </Pressable>
-
-              <Pressable onPress={() => removeImage(setVehiclePhoto)}>
-                <Text style={styles.removeText}>Remove</Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* Submit Button */}
-          <Pressable
-            style={styles.submitButton}
-            onPress={handleSubmit}
-          >
-            <Text style={styles.submitText}>
-              Submit for Verification
-            </Text>
-          </Pressable>
-
-          {/* Verification Note */}
-          <View style={styles.note}>
-            <Ionicons
-              name="shield-checkmark-outline"
-              size={17}
-              color="#17A528"
-            />
-            <Text style={styles.noteText}>
-              Your details will be reviewed by admin before approval.
-            </Text>
-
-          <Link href='/driver_home'>Click</Link>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      {/* Submit Button */}
+      <Pressable
+        style={[styles.submitButton, loading && styles.disabledButton]}
+        onPress={handleSubmit}
+        disabled={loading}
+      >
+        {loading ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <>
+            <Text style={styles.submitText}>Submit Application</Text>
+            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+          </>
+        )}
+      </Pressable>
+    </ScrollView>
   );
 }
 
@@ -346,87 +299,94 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#FFFFFF",
-    paddingHorizontal: 22,
   },
 
-  scrollContent: {
-    paddingBottom: 30,
+  content: {
+    paddingHorizontal: 22,
+    paddingTop: 30,
+    paddingBottom: 40,
+  },
+
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 8,
   },
 
   backButton: {
-    marginTop: 12,
-    marginBottom: 20,
+    width: 38,
+    height: 38,
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
   },
 
   heading: {
-    fontSize: 25,
+    fontSize: 23,
     fontWeight: "700",
     color: "#003585",
   },
 
   subtitle: {
-    fontSize: 14,
-    color: "#777",
-    marginTop: 7,
-    marginBottom: 25,
+    fontSize: 13,
+    color: "#777777",
+    marginBottom: 24,
   },
 
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
     color: "#003585",
-    marginTop: 18,
-    marginBottom: 12,
+    marginBottom: 15,
+    marginTop: 5,
   },
 
   label: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
-    color: "#333",
-    marginBottom: 8,
-    marginTop: 13,
+    color: "#333333",
+    marginBottom: 7,
   },
 
   input: {
-    height: 50,
+    height: 47,
     borderWidth: 1,
-    borderColor: "#DDE2EA",
-    borderRadius: 10,
-    paddingHorizontal: 14,
+    borderColor: "#E2E5E9",
+    borderRadius: 7,
+    paddingHorizontal: 12,
+    marginBottom: 16,
+    backgroundColor: "#FFFFFF",
     fontSize: 14,
-    color: "#222",
-  },
-
-  helperText: {
-    fontSize: 11,
-    color: "#888",
-    marginTop: 6,
   },
 
   pickerContainer: {
-    height: 52,
+    height: 48,
     borderWidth: 1,
-    borderColor: "#DDE2EA",
-    borderRadius: 10,
-    justifyContent: "center",
+    borderColor: "#E2E5E9",
+    borderRadius: 7,
+    marginBottom: 16,
     overflow: "hidden",
+    justifyContent: "center",
   },
 
   picker: {
-    height: 52,
+    height: 48,
     width: "100%",
-    color: "#333",
   },
 
-  uploadBox: {
-    minHeight: 100,
+  uploadContainer: {
+    marginBottom: 18,
+  },
+
+  uploadButton: {
+    height: 105,
     borderWidth: 1,
-    borderColor: "#C8D5E8",
+    borderColor: "#D8E2F2",
+    borderRadius: 7,
     borderStyle: "dashed",
-    borderRadius: 10,
-    alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F8FAFD",
+    alignItems: "center",
+    backgroundColor: "#F7F9FD",
     overflow: "hidden",
   },
 
@@ -438,63 +398,60 @@ const styles = StyleSheet.create({
   },
 
   uploadHint: {
+    color: "#999999",
     fontSize: 11,
-    color: "#888",
     marginTop: 3,
   },
 
-  previewImage: {
+  imagePreviewContainer: {
     width: "100%",
-    height: 160,
-    resizeMode: "cover",
+    height: "100%",
+    position: "relative",
   },
 
-  imageActions: {
+  preview: {
+    width: "100%",
+    height: "100%",
+    resizeMode: "contain",
+  },
+
+  changeImage: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "rgba(0,0,0,0.6)",
     flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 20,
-    marginTop: 9,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 6,
+    gap: 5,
   },
 
-  changeText: {
-    color: "#003585",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-
-  removeText: {
-    color: "#D32F2F",
-    fontSize: 13,
+  changeImageText: {
+    color: "#FFFFFF",
+    fontSize: 12,
     fontWeight: "600",
   },
 
   submitButton: {
-    height: 52,
-    backgroundColor: "#17A528",
-    borderRadius: 10,
+    backgroundColor: "#003585",
+    height: 48,
+    borderRadius: 7,
     justifyContent: "center",
     alignItems: "center",
-    marginTop: 28,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 8,
+  },
+
+  disabledButton: {
+    opacity: 0.7,
   },
 
   submitText: {
     color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-
-  note: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 15,
-    marginBottom: 25,
-    gap: 7,
-  },
-
-  noteText: {
-    fontSize: 12,
-    color: "#777",
-    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: "600",
   },
 });

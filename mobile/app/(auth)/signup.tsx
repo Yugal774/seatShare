@@ -128,6 +128,9 @@ export default function Signup() {
         return;
       }
 
+      await AsyncStorage.setItem("userId", data.user.id);
+      await AsyncStorage.setItem("token", data.token);
+
       Alert.alert("Success", data.message || "Account created successfully!", [
         {
           text: "Continue",
@@ -277,7 +280,6 @@ export default function Signup() {
               </Pressable>
             </Link>
 
-            <Link href="/(auth)/Choose-role">choose</Link>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

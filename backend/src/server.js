@@ -1,10 +1,10 @@
-
 import cors from "cors";
 import "dotenv/config";
 import express from "express";
 
 import connectDB from "./config/db.js";
 import authRoutes from "./routes/userRoutes.js";
+import driverRoutes from "./routes/driverRoutes.js";
 
 const app = express();
 
@@ -23,6 +23,8 @@ app.get("/", (req, res) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+
+app.use("/api/driver", driverRoutes);
 
 const PORT = process.env.PORT || 5000;
 
@@ -45,4 +47,4 @@ const startServer = async () => {
   }
 };
 
-startServer();
+startServer(); 

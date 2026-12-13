@@ -6,7 +6,6 @@ import User from "../models/userModel.js";
 export const registerUser = async (req, res) => {
   try {
     const { fullName, phoneNumber, password } = req.body || {};
-    console.log("dhafre");
 
     // 1. Check required fields
     if (!fullName || !phoneNumber || !password) {

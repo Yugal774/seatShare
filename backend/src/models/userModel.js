@@ -23,6 +23,13 @@ const userSchema = new mongoose.Schema(
       required: [true, "Password is required"],
       select: false,
     },
+
+    role: {
+      type: String,
+      enum: ["passanger", "driver"],
+      default: "passanger"
+    }
+
   },
   {
     timestamps: true,
