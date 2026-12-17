@@ -236,3 +236,105 @@ export const switchToDriver = async (req, res) => {
     });
   }
 };
+
+
+// CHANGE ADMIN PASSWORD
+export const changePassword = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const { currentPassword, newPassword } = req.body || {};
+
+    // Check required fields
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide your current and new password.",
+      });
+    }
+
+    const password = String(newPassword);
+
+    // Validate new password
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must contain at least 8 characters.",
+      });
+    }
+
+    if (!/[A-Z]/.test(password)) {
+      return res.status(400).json({
+        success: false,
+        message: "Add at least one capital letter.",
+      });
+    }
+
+    if (!/[0-9]/.test(password)) {
+      return res.status(400).json({
+        success: false,
+        message: "Add at least one number.",
+      });
+    }
+
+    if (!/[!@#$%^&*(),.?":{}|<>_\-+=]/.test(password)) {
+      return res.status(400).json({
+        success: false,
+        message: "Add at least one special character.",
+      });
+    }
+
+    // Find logged-in user and include password
+    const user = await User.findById(userId).select("+password");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    // Verify current password
+    const isMatch = await bcrypt.compare(
+      String(currentPassword),
+      user.password
+    );
+
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: "Your current password is incorrect.",
+      });
+    }
+
+    // Prevent reusing current password
+    const isSamePassword = await bcrypt.compare(
+      password,
+      user.password
+    );
+
+    if (isSamePassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Your new password must be different.",
+      });
+    }
+
+    // Hash and save new password
+    user.password = await bcrypt.hash(password, 12);
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password changed successfully.",
+    });
+
+  } catch (error) {
+    console.error("Change Password Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error. Unable to change password.",
+    });
+  }
+};
+
