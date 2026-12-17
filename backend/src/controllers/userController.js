@@ -1,3 +1,4 @@
+
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/userModel.js";
@@ -73,7 +74,8 @@ export const registerUser = async (req, res) => {
     // 7. Hash password
     const hashedPassword = await bcrypt.hash(userPassword, 12);
 
-    // 8. Save user in MongoDB
+    // 8. Create user
+    // roles and activeMode use the defaults in userModel.js
     const newUser = await User.create({
       fullName: name,
       phoneNumber: phone,
@@ -81,11 +83,13 @@ export const registerUser = async (req, res) => {
     });
 
     // 9. Generate JWT token
-    const token = jwt.sign({ userId: newUser._id }, process.env.JWT_SECRET, {
-      expiresIn: "7d",
-    });
+    const token = jwt.sign(
+      { userId: newUser._id },
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" }
+    );
 
-    // 10. Send success response
+    // 10. Send response
     return res.status(201).json({
       success: true,
       message: "Account created successfully!",
@@ -94,13 +98,15 @@ export const registerUser = async (req, res) => {
         id: newUser._id,
         fullName: newUser.fullName,
         phoneNumber: newUser.phoneNumber,
+        roles: newUser.roles,
+        activeMode: newUser.activeMode,
         createdAt: newUser.createdAt,
       },
     });
+
   } catch (error) {
     console.error("Registration Error:", error);
 
-    // Handle duplicate phone number
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
@@ -111,6 +117,122 @@ export const registerUser = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error. Please try again later.",
+    });
+  }
+};
+
+
+// LOGIN USER
+export const loginUser = async (req, res) => {
+  try {
+    const { phoneNumber, password } = req.body || {};
+
+    // 1. Check required fields
+    if (!phoneNumber || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter phone number and password",
+      });
+    }
+
+    // 2. Normalize phone number
+    const phone = String(phoneNumber).trim();
+
+    // 3. Find user
+    const user = await User.findOne({
+      phoneNumber: phone,
+    }).select("+password");
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid phone number or password",
+      });
+    }
+
+    // 4. Compare password
+    const isMatch = await bcrypt.compare(
+      String(password),
+      user.password
+    );
+
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid phone number or password",
+      });
+    }
+
+    // 5. Generate JWT token
+    const token = jwt.sign(
+      { userId: user._id },
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    // 6. Send response
+    return res.status(200).json({
+      success: true,
+      message: "Login successful!",
+      token,
+      user: {
+        id: user._id,
+        fullName: user.fullName,
+        phoneNumber: user.phoneNumber,
+        roles: user.roles,
+        activeMode: user.activeMode,
+      },
+    });
+
+  } catch (error) {
+    console.error("Login Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error. Please try again later.",
+    });
+  }
+};
+
+// SWITCH TO DRIVER MODE
+export const switchToDriver = async (req, res) => {
+  try {
+    // Get logged-in user's ID from JWT middleware
+    const userId = req.user.userId;
+
+    const user = await User.findById(userId);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    // Check driver approval
+    if (!user.roles.includes("driver")) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not approved as a driver",
+      });
+    }
+
+    // Update activeMode in MongoDB
+    user.activeMode = "driver";
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Successfully switched to Driver Mode",
+      activeMode: user.activeMode,
+    });
+
+  } catch (error) {
+    console.error("Switch Driver Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error. Unable to switch mode.",
     });
   }
 };

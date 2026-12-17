@@ -1,16 +1,16 @@
-import { Stack, Redirect } from "expo-router";
-import "react-native-reanimated";
+
+import { Stack } from "expo-router";
+
+export const unstable_settings = {
+  initialRouteName: "(auth)",
+};
 
 export default function RootLayout() {
   return (
-    <>
-      <Redirect href="/(auth)/login" />
-
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
-    </>
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="(auth)" />
+      <Stack.Screen name="index" />
+      <Stack.Screen name="(admin)" />
+    </Stack>
   );
 }

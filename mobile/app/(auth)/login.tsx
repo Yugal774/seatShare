@@ -1,7 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Link } from "expo-router";
+import { Link, useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -24,6 +27,9 @@ export default function Login() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const router = useRouter();
 
   const [fontsLoaded] = useFonts({
     Poppins_400Regular,
@@ -33,6 +39,56 @@ export default function Login() {
   });
 
   if (!fontsLoaded) return null;
+
+  // LOGIN FUNCTION
+  const handleLogin = async () => {
+    // Check empty fields
+    if (!phone.trim() || !password) {
+      Alert.alert("Error", "Please enter phone number and password");
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const response = await fetch(
+        `${process.env.EXPO_PUBLIC_API_URL}/api/auth/login`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            phoneNumber: phone.trim(),
+            password: password,
+          }),
+        },
+      );
+
+      const data = await response.json();
+
+      // Check response
+      if (!response.ok) {
+        Alert.alert("Login Failed", data.message || "Invalid credentials");
+        return;
+      }
+
+      // Save authentication token
+      await AsyncStorage.setItem("token", data.token);
+
+      // Save user details
+      await AsyncStorage.setItem("user", JSON.stringify(data.user));
+
+      // Navigate to index page
+      router.replace("/");
+    } catch (error) {
+      console.log("Login Error:", error);
+
+      Alert.alert("Error", "Unable to connect to server. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -53,9 +109,10 @@ export default function Login() {
           <Text style={styles.subtitle}>Sign in to continue your journey</Text>
         </View>
 
-        {/* Phone Input*/}
+        {/* Phone Input */}
         <View style={styles.inputBox}>
           <Ionicons name="call-outline" size={23} color="#55118C" />
+
           <TextInput
             style={styles.input}
             placeholder="Phone Number"
@@ -66,9 +123,11 @@ export default function Login() {
             maxLength={10}
           />
         </View>
-        {/* Password Input*/}
+
+        {/* Password Input */}
         <View style={styles.inputBox}>
           <Ionicons name="lock-closed-outline" size={23} color="#55118C" />
+
           <TextInput
             style={styles.input}
             placeholder="Password"
@@ -77,6 +136,7 @@ export default function Login() {
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
           />
+
           <Pressable onPress={() => setShowPassword(!showPassword)}>
             <Ionicons
               name={showPassword ? "eye-outline" : "eye-off-outline"}
@@ -92,8 +152,16 @@ export default function Login() {
         </Pressable>
 
         {/* Login Button */}
-        <Pressable style={styles.loginButton}>
-          <Text style={styles.buttonText}>Log In</Text>
+        <Pressable
+          style={styles.loginButton}
+          onPress={handleLogin}
+          disabled={loading}
+        >
+          {loading ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.buttonText}>Log In</Text>
+          )}
         </Pressable>
 
         {/* Divider */}
@@ -193,7 +261,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginVertical: 25,
   },
-
   orText: {
     fontFamily: "Poppins_400Regular",
     fontSize: 15,

@@ -24,12 +24,17 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
 
-    role: {
-      type: String,
-      enum: ["passanger", "driver"],
-      default: "passanger"
-    }
+    roles: {
+      type: [String],
+      enum: ["passenger", "driver", "admin"],
+      default: ["passenger"],
+    },
 
+    activeMode: {
+      type: String,
+      enum: ["passenger", "driver"],
+      default: "passenger",
+    },
   },
   {
     timestamps: true,
