@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import MapView, { Marker, Polyline, UrlTile } from "react-native-maps";
@@ -110,6 +111,8 @@ function DriverToolCard({
 
 // DRIVER HOME SCREEN
 export default function DriverHomeScreen() {
+  const router = useRouter();
+
   const [pickup, setPickup] = useState(
     "New Baneshwor, Kathmandu"
   );
@@ -260,6 +263,11 @@ export default function DriverHomeScreen() {
   // BOTTOM NAVIGATION
   const handleTabPress = (tab: string) => {
     setActiveTab(tab);
+
+    if (tab === "Profile") {
+      router.push("/(tabs)/profile");
+      return;
+    }
 
     if (tab !== "Home") {
       showComingSoon(tab);
@@ -619,7 +627,7 @@ export default function DriverHomeScreen() {
               showComingSoon("Manage Bookings")
             }
           />
-        </View>        
+        </View>
 
         <View style={{ height: 12 }} />
       </ScrollView>

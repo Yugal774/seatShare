@@ -92,7 +92,7 @@ export default function PassengerHomeScreen() {
     if (page === "Home") return;
 
     if (page === "Profile") {
-      router.push("/profile");
+      router.push("/(tabs)/profile");
       return;
     }
 
@@ -443,7 +443,7 @@ export default function PassengerHomeScreen() {
 
         <Pressable
           style={styles.navItem}
-          onPress={() => handleNavigation("Profile")}
+          onPress={() => router.push("/(tabs)/profile")}
         >
           <Ionicons name="person-outline" size={23} color={COLORS.gray} />
           <Text style={styles.navText}>Profile</Text>

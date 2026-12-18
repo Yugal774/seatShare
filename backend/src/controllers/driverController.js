@@ -71,3 +71,39 @@ export const registerDriver = async (req, res) => {
   });
 }
 };
+
+// Get the logged-in driver's vehicle and application details
+export const getDriverDetails = async (req, res) => {
+  try {
+    // Get the logged-in user's ID from the authentication middleware
+    const userId = req.user.userId;
+
+    // Find the driver application linked to this user ID
+    const application = await DriverApplication.findOne({
+      user: userId,
+    });
+
+    // Check whether the user has submitted a driver application
+    if (!application) {
+      return res.status(404).json({
+        message: "Driver application not found.",
+      });
+    }
+
+    // Send the driver's details to the frontend
+    return res.status(200).json({
+      message: "Driver details fetched successfully.",
+      driver: application,
+    });
+
+  } catch (error) {
+    // Display the error in the backend terminal
+    console.log("Get driver details error:", error);
+
+    // Send an error response to the frontend
+    return res.status(500).json({
+      message: "Failed to fetch driver details.",
+      error: error.message,
+    });
+  }
+};

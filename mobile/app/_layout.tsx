@@ -1,4 +1,3 @@
-
 import { Stack } from "expo-router";
 
 export const unstable_settings = {
@@ -10,6 +9,7 @@ export default function RootLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="index" />
+      <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(admin)" />
     </Stack>
   );

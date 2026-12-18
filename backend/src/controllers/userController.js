@@ -194,12 +194,24 @@ export const loginUser = async (req, res) => {
   }
 };
 
-// SWITCH TO DRIVER MODE
-export const switchToDriver = async (req, res) => {
+
+// SWITCH BETWEEN PASSENGER AND DRIVER MODE
+export const switchMode = async (req, res) => {
   try {
+    const { activeMode } = req.body;
+
     // Get logged-in user's ID from JWT middleware
     const userId = req.user.userId;
 
+    // Validate requested mode
+    if (!["passenger", "driver"].includes(activeMode)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid mode selected",
+      });
+    }
+
+    // Find user
     const user = await User.findById(userId);
 
     if (!user) {
@@ -209,26 +221,39 @@ export const switchToDriver = async (req, res) => {
       });
     }
 
-    // Check driver approval
-    if (!user.roles.includes("driver")) {
+    // Check user permission
+    const userRoles = user.roles.map((role) => role.toLowerCase());
+
+    if (!userRoles.includes(activeMode)) {
       return res.status(403).json({
         success: false,
-        message: "You are not approved as a driver",
+        message: `You are not approved for ${activeMode} mode`,
       });
     }
 
-    // Update activeMode in MongoDB
-    user.activeMode = "driver";
+    // Update active mode
+    user.activeMode = activeMode;
     await user.save();
 
+    // Send updated user information
     return res.status(200).json({
       success: true,
-      message: "Successfully switched to Driver Mode",
-      activeMode: user.activeMode,
+      message: `Successfully switched to ${activeMode} mode`,
+      user: {
+        _id: user._id,
+        fullName: user.fullName,
+        phoneNumber: user.phoneNumber,
+        roles: user.roles,
+        activeMode: user.activeMode,
+        vehicleName: user.vehicleName,
+        vehicleNumber: user.vehicleNumber,
+        vehicleType: user.vehicleType,
+        totalSeats: user.totalSeats,
+      },
     });
 
   } catch (error) {
-    console.error("Switch Driver Error:", error);
+    console.error("Switch Mode Error:", error);
 
     return res.status(500).json({
       success: false,

@@ -10,10 +10,14 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL;
 
 export default function ChangePassword() {
   const router = useRouter();
@@ -26,7 +30,9 @@ export default function ChangePassword() {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
-  const handleChangePassword = () => {
+  const [loading, setLoading] = useState(false);
+
+  const handleChangePassword = async () => {
     if (!currentPassword || !newPassword || !confirmPassword) {
       Alert.alert("Missing Information", "Please fill in all fields.");
       return;
@@ -35,8 +41,23 @@ export default function ChangePassword() {
     if (newPassword.length < 8) {
       Alert.alert(
         "Weak Password",
-        "Your new password must contain at least 8 characters."
+        "Password must contain at least 8 characters."
       );
+      return;
+    }
+
+    if (!/[A-Z]/.test(newPassword)) {
+      Alert.alert("Weak Password", "Add at least one capital letter.");
+      return;
+    }
+
+    if (!/[0-9]/.test(newPassword)) {
+      Alert.alert("Weak Password", "Add at least one number.");
+      return;
+    }
+
+    if (!/[!@#$%^&*(),.?":{}|<>_\-+=]/.test(newPassword)) {
+      Alert.alert("Weak Password", "Add at least one special character.");
       return;
     }
 
@@ -53,10 +74,74 @@ export default function ChangePassword() {
       return;
     }
 
-    Alert.alert(
-      "Validation Successful",
-      "The backend connection will be added next."
-    );
+    if (!API_URL) {
+      Alert.alert("Configuration Error", "API URL is not configured.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const token = await AsyncStorage.getItem("token");
+
+      if (!token) {
+        Alert.alert(
+          "Session Expired",
+          "Please log in again to change your password."
+        );
+        return;
+      }
+
+      const baseUrl = API_URL.replace(/\/+$/, "");
+      const endpoint = baseUrl.endsWith("/api")
+        ? `${baseUrl}/auth/change-password`
+        : `${baseUrl}/api/auth/change-password`;
+
+      const response = await fetch(endpoint, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        Alert.alert(
+          "Unable to Change Password",
+          data.message || "Something went wrong. Please try again."
+        );
+        return;
+      }
+
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+
+      Alert.alert(
+        "Success",
+        data.message || "Your password has been changed successfully.",
+        [
+          {
+            text: "OK",
+            onPress: () => router.back(),
+          },
+        ]
+      );
+    } catch (error) {
+      console.log("Change Password Error:", error);
+      Alert.alert(
+        "Connection Error",
+        "Unable to connect to the server. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const renderPasswordField = (
@@ -95,7 +180,6 @@ export default function ChangePassword() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <Pressable
           onPress={() => router.back()}
@@ -117,9 +201,9 @@ export default function ChangePassword() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Form */}
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Password Information</Text>
+
             <Text style={styles.cardDescription}>
               Enter your current password and choose a new one.
             </Text>
@@ -154,16 +238,24 @@ export default function ChangePassword() {
             )}
 
             <Text style={styles.hint}>
-              Password must contain at least 8 characters.
+              Use at least 8 characters, including a capital letter, a number
+              and a special character.
             </Text>
           </View>
 
-          {/* Update Button */}
           <Pressable
-            style={styles.updateButton}
+            style={[
+              styles.updateButton,
+              loading && styles.disabledButton,
+            ]}
             onPress={handleChangePassword}
+            disabled={loading}
           >
-            <Text style={styles.buttonText}>Update Password</Text>
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.buttonText}>Update Password</Text>
+            )}
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -175,12 +267,10 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-
   container: {
     flex: 1,
     backgroundColor: "#F6F8FC",
   },
-
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -188,7 +278,6 @@ const styles = StyleSheet.create({
     paddingTop: 15,
     paddingBottom: 28,
   },
-
   backButton: {
     width: 36,
     height: 36,
@@ -196,18 +285,15 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     marginRight: 12,
   },
-
   headerTitle: {
     fontSize: 24,
     fontWeight: "700",
     color: "#003585",
   },
-
   scrollContent: {
     paddingHorizontal: 20,
     paddingBottom: 30,
   },
-
   card: {
     backgroundColor: "#FFFFFF",
     padding: 20,
@@ -215,37 +301,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E9EDF4",
   },
-
   cardTitle: {
     fontSize: 17,
     fontWeight: "700",
     color: "#202B3C",
   },
-
   cardDescription: {
     fontSize: 13,
     color: "#8993A4",
     marginTop: 6,
     lineHeight: 19,
   },
-
   separator: {
     height: 1,
     backgroundColor: "#EEF0F4",
     marginVertical: 20,
   },
-
   fieldContainer: {
     marginBottom: 21,
   },
-
   label: {
     fontSize: 13,
     fontWeight: "600",
     color: "#455166",
     marginBottom: 9,
   },
-
   inputContainer: {
     height: 52,
     flexDirection: "row",
@@ -256,20 +336,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     backgroundColor: "#FFFFFF",
   },
-
   input: {
     flex: 1,
     fontSize: 14,
     color: "#202B3C",
     paddingVertical: 0,
   },
-
   hint: {
     fontSize: 12,
     color: "#8993A4",
     marginTop: -2,
+    lineHeight: 18,
   },
-
   updateButton: {
     height: 52,
     backgroundColor: "#003585",
@@ -278,7 +356,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-
+  disabledButton: {
+    opacity: 0.7,
+  },
   buttonText: {
     fontSize: 15,
     fontWeight: "600",

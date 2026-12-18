@@ -4,8 +4,8 @@ import {
   View,
   Text,
   StyleSheet,
+  ScrollView,
   Pressable,
-  StatusBar,
   Alert,
   ActivityIndicator,
 } from "react-native";
@@ -14,145 +14,193 @@ import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 
-const COLORS = {
-  primary: "#003585",
-  green: "#17A528",
-  white: "#FFFFFF",
-  background: "#F5F7FA",
-  text: "#172B4D",
-  gray: "#667085",
-  border: "#E5E7EB",
+const API_URL = process.env.EXPO_PUBLIC_API_URL;
+
+const DRIVER_REGISTER_PATH = "../(auth)/driver-registration";
+const VEHICLE_DETAILS_PATH = "/vehicle-details";
+
+type UserData = {
+  _id?: string;
+  fullName?: string;
+  phoneNumber?: string;
+  email?: string;
+  roles?: string[];
+  activeMode?: "passenger" | "driver";
+  driverApplicationStatus?: "pending" | "approved" | "rejected";
+  vehicleName?: string;
+  vehicleNumber?: string;
+  vehicleType?: string;
+  totalSeats?: number;
+  licenseNumber?: string;
 };
 
 export default function ProfileScreen() {
   const router = useRouter();
 
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<UserData>({});
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState(false);
 
+  const activeMode = user.activeMode || "passenger";
+
+  const userRoles = Array.isArray(user.roles)
+    ? user.roles.map((role) => role.toLowerCase())
+    : [];
+
+  // SHOW VEHICLE DETAILS ONLY IN APPROVED DRIVER MODE
+  const isApprovedDriver =
+    userRoles.includes("driver") && activeMode === "driver";
+
   useEffect(() => {
-    const loadUser = async () => {
-      try {
-        const userData = await AsyncStorage.getItem("user");
-
-        if (userData) {
-          setUser(JSON.parse(userData));
-        }
-      } catch (error) {
-        console.log("Error loading user:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     loadUser();
   }, []);
 
-  // Check whether the user has an approved driver role
-  const hasDriverRole = Array.isArray(user?.roles)
-    ? user.roles.includes("driver")
-    : user?.roles === "driver";
+  // LOAD USER INFORMATION
+  const loadUser = async () => {
+    try {
+      const storedUser = await AsyncStorage.getItem("user");
 
-  // Become a Driver
-  const handleBecomeDriver = () => {
-    Alert.alert(
-      "Become a Driver",
-      "Do you want to register as a SeatShare driver?",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Continue",
-          onPress: () => router.push("/(auth)/driver-registration"),
-        },
-      ]
-    );
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        const userData = parsed.user || parsed.data?.user || parsed;
+
+        setUser(userData);
+      }
+    } catch (error) {
+      console.log("Profile loading error:", error);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Switch to Driver Mode
-  const handleSwitchToDriver = () => {
-    Alert.alert(
-      "Switch to Driver Mode",
-      "Are you sure you want to switch to Driver Mode?",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Yes, Switch",
-          onPress: async () => {
-            if (switching) return;
+  // SWITCH BETWEEN PASSENGER AND DRIVER MODE
+  const switchMode = async (mode: "passenger" | "driver") => {
+    if (mode === activeMode || switching) return;
 
-            try {
-              setSwitching(true);
+    const roles = Array.isArray(user.roles)
+      ? user.roles.map((role) => role.toLowerCase())
+      : [];
 
-              const token = await AsyncStorage.getItem("token");
+    // CHECK DRIVER APPLICATION STATUS
+    if (mode === "driver" && !roles.includes("driver")) {
+      const applicationStatus = user.driverApplicationStatus;
 
-              if (!token) {
-                Alert.alert("Error", "Please login again.");
-                return;
-              }
+      if (applicationStatus === "pending") {
+        Alert.alert(
+          "Application Pending",
+          "Your driver registration is under review. You will be able to access Driver Mode once it is approved."
+        );
+        return;
+      }
 
-              // Call backend API to update MongoDB
-              const response = await fetch(
-                `${process.env.EXPO_PUBLIC_API_URL}/api/auth/switch-to-driver`,
-                {
-                  method: "PUT",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                  },
-                }
-              );
+      if (applicationStatus === "rejected") {
+        Alert.alert(
+          "Application Rejected",
+          "Your driver registration was rejected. Would you like to apply again?",
+          [
+            {
+              text: "Cancel",
+              style: "cancel",
+            },
+            {
+              text: "Apply Again",
+              onPress: () => router.push(DRIVER_REGISTER_PATH as any),
+            },
+          ]
+        );
+        return;
+      }
 
-              const data = await response.json();
-
-              if (!response.ok) {
-                Alert.alert(
-                  "Error",
-                  data.message || "Unable to switch to Driver Mode."
-                );
-                return;
-              }
-
-              // Update AsyncStorage after successful API response
-              const userData = await AsyncStorage.getItem("user");
-
-              if (userData) {
-                const updatedUser = JSON.parse(userData);
-                updatedUser.activeMode = data.activeMode;
-
-                await AsyncStorage.setItem(
-                  "user",
-                  JSON.stringify(updatedUser)
-                );
-
-                setUser(updatedUser);
-              }
-
-              // Navigate to Driver Home
-              router.replace("/(tabs)");
-            } catch (error) {
-              console.log("Switch mode error:", error);
-
-              Alert.alert(
-                "Connection Error",
-                "Unable to connect to the server. Please try again."
-              );
-            } finally {
-              setSwitching(false);
-            }
+      // NOT REGISTERED
+      Alert.alert(
+        "Driver Registration",
+        "You are not registered as a driver. Would you like to proceed with driver registration?",
+        [
+          {
+            text: "Cancel",
+            style: "cancel",
           },
+          {
+            text: "Continue",
+            onPress: () => router.push(DRIVER_REGISTER_PATH as any),
+          },
+        ]
+      );
+
+      return;
+    }
+
+    // CHECK PASSENGER ACCESS
+    if (mode === "passenger" && !roles.includes("passenger")) {
+      Alert.alert(
+        "Access Denied",
+        "You do not have permission to use Passenger mode."
+      );
+      return;
+    }
+
+    try {
+      setSwitching(true);
+
+      const token = await AsyncStorage.getItem("token");
+
+      if (!token || !API_URL) {
+        Alert.alert(
+          "Error",
+          "Authentication or API configuration is missing."
+        );
+        return;
+      }
+
+      const baseUrl = API_URL.replace(/\/+$/, "");
+
+      const endpoint = baseUrl.endsWith("/api")
+        ? `${baseUrl}/auth/switch-mode`
+        : `${baseUrl}/api/auth/switch-mode`;
+
+      const response = await fetch(endpoint, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
-      ]
-    );
+        body: JSON.stringify({
+          activeMode: mode,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Unable to switch mode.");
+      }
+
+      // GET UPDATED USER INFORMATION
+      const updatedUser = {
+        ...user,
+        ...(result.user || result.data?.user || {}),
+        activeMode: mode,
+      };
+
+      // UPDATE STATE
+      setUser(updatedUser);
+
+      // SAVE UPDATED USER
+      await AsyncStorage.setItem("user", JSON.stringify(updatedUser));
+
+      // RETURN TO DASHBOARD ROUTING
+      router.replace("/");
+    } catch (error: any) {
+      Alert.alert(
+        "Switch Mode Failed",
+        error.message || "Please try again."
+      );
+    } finally {
+      setSwitching(false);
+    }
   };
 
-  // Logout
+  // LOGOUT
   const handleLogout = () => {
     Alert.alert("Logout", "Are you sure you want to logout?", [
       {
@@ -170,375 +218,352 @@ export default function ProfileScreen() {
     ]);
   };
 
+  // OPEN OTHER PAGES
+  const openPage = (path: any) => {
+    router.push(path);
+  };
+
+  // OPEN VEHICLE DETAILS
+  const openVehicleDetails = () => {
+    if (!isApprovedDriver) {
+      Alert.alert(
+        "Vehicle Details",
+        "You need to be in approved Driver Mode to view vehicle details."
+      );
+      return;
+    }
+
+    openPage(VEHICLE_DETAILS_PATH);
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color="#003585" />
       </SafeAreaView>
     );
   }
 
+  const initial =
+    user.fullName?.trim()?.charAt(0)?.toUpperCase() || "U";
+
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar
-        backgroundColor={COLORS.white}
-        barStyle="dark-content"
-      />
+    <SafeAreaView style={styles.container} edges={["top"]}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+      >
+        <Text style={styles.pageTitle}>My Profile</Text>
 
-      {/* HEADER */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Profile</Text>
-      </View>
-
-      {/* PROFILE PHOTO AND USER DETAILS */}
-      <View style={styles.profileSection}>
-        <View style={styles.avatar}>
-          <Ionicons
-            name="person"
-            size={50}
-            color={COLORS.white}
-          />
-        </View>
-
-        <Text style={styles.userName}>
-          {user?.fullName || "User"}
-        </Text>
-
-        <View style={styles.roleBadge}>
-          <Text style={styles.roleText}>
-            {hasDriverRole ? "Passenger & Driver" : "Passenger"}
-          </Text>
-        </View>
-      </View>
-
-      {/* PERSONAL INFORMATION */}
-      <View style={styles.infoSection}>
-        <Text style={styles.sectionTitle}>
-          Personal Information
-        </Text>
-
-        <View style={styles.infoCard}>
-          <View style={styles.infoRow}>
-            <View style={styles.iconContainer}>
-              <Ionicons
-                name="person-outline"
-                size={21}
-                color={COLORS.primary}
-              />
-            </View>
-
-            <View style={styles.infoContent}>
-              <Text style={styles.infoLabel}>Full Name</Text>
-              <Text style={styles.infoValue}>
-                {user?.fullName || "Not available"}
-              </Text>
-            </View>
+        {/* PROFILE HEADER */}
+        <View style={styles.profileHeader}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initial}</Text>
           </View>
 
-          <View style={styles.divider} />
+          <View style={styles.profileInfo}>
+            <Text style={styles.name}>
+              {user.fullName || "User"}
+            </Text>
 
-          <View style={styles.infoRow}>
-            <View style={styles.iconContainer}>
-              <Ionicons
-                name="call-outline"
-                size={21}
-                color={COLORS.primary}
-              />
-            </View>
-
-            <View style={styles.infoContent}>
-              <Text style={styles.infoLabel}>Phone Number</Text>
-              <Text style={styles.infoValue}>
-                {user?.phoneNumber || "Not available"}
-              </Text>
-            </View>
+            <Text style={styles.phone}>
+              {user.phoneNumber || "Phone number unavailable"}
+            </Text>
           </View>
-        </View>
-      </View>
-
-      {/* BECOME A DRIVER */}
-      {!hasDriverRole && (
-        <View style={styles.driverSection}>
-          <Text style={styles.sectionTitle}>
-            Become a Driver
-          </Text>
 
           <Pressable
-            style={styles.driverCard}
-            onPress={handleBecomeDriver}
+            style={styles.editButton}
+            onPress={() => openPage("/personal-info")}
           >
-            <View style={styles.driverIcon}>
-              <Ionicons
-                name="car-sport-outline"
-                size={27}
-                color={COLORS.green}
-              />
-            </View>
-
-            <View style={styles.driverContent}>
-              <Text style={styles.driverTitle}>
-                Want to offer rides?
-              </Text>
-
-              <Text style={styles.driverSubtitle}>
-                Register as a SeatShare driver and share your journey.
-              </Text>
-            </View>
-
             <Ionicons
-              name="chevron-forward"
-              size={22}
-              color={COLORS.primary}
+              name="pencil-outline"
+              size={20}
+              color="#003585"
             />
           </Pressable>
         </View>
-      )}
 
-      {/* SWITCH TO DRIVER MODE */}
-      {hasDriverRole && (
-        <View style={styles.driverSection}>
-          <Pressable
-            style={[
-              styles.switchDriverButton,
-              switching && styles.disabledButton,
-            ]}
-            onPress={handleSwitchToDriver}
-            disabled={switching}
-          >
-            {switching ? (
-              <ActivityIndicator color={COLORS.white} />
-            ) : (
-              <>
-                <Ionicons
-                  name="car-sport-outline"
-                  size={22}
-                  color={COLORS.white}
-                />
+        {/* ROLE SWITCHER */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Switch Role</Text>
 
-                <Text style={styles.switchDriverText}>
-                  Switch to Driver Mode
-                </Text>
+          <View style={styles.switchContainer}>
+            <Pressable
+              style={[
+                styles.roleButton,
+                activeMode === "passenger" && styles.activeRole,
+              ]}
+              onPress={() => switchMode("passenger")}
+              disabled={switching}
+            >
+              <Ionicons
+                name="person-outline"
+                size={18}
+                color={
+                  activeMode === "passenger" ? "#FFFFFF" : "#555"
+                }
+              />
 
-                <Ionicons
-                  name="arrow-forward"
-                  size={20}
-                  color={COLORS.white}
-                />
-              </>
-            )}
-          </Pressable>
+              <Text
+                style={[
+                  styles.roleText,
+                  activeMode === "passenger" && styles.activeRoleText,
+                ]}
+              >
+                Passenger
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.roleButton,
+                activeMode === "driver" && styles.activeRole,
+              ]}
+              onPress={() => switchMode("driver")}
+              disabled={switching}
+            >
+              <Ionicons
+                name="car-outline"
+                size={19}
+                color={activeMode === "driver" ? "#FFFFFF" : "#555"}
+              />
+
+              <Text
+                style={[
+                  styles.roleText,
+                  activeMode === "driver" && styles.activeRoleText,
+                ]}
+              >
+                Driver
+              </Text>
+            </Pressable>
+          </View>
+
+          {switching && (
+            <ActivityIndicator
+              color="#003585"
+              style={styles.switchLoader}
+            />
+          )}
         </View>
-      )}
 
-      {/* LOGOUT */}
-      <Pressable
-        style={styles.logoutButton}
-        onPress={handleLogout}
-      >
-        <Ionicons
-          name="log-out-outline"
-          size={21}
-          color={COLORS.white}
-        />
+        {/* ACCOUNT OPTIONS */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Account</Text>
 
-        <Text style={styles.logoutText}>Logout</Text>
-      </Pressable>
+          <MenuItem
+            icon="person-outline"
+            title="Personal Information"
+            onPress={() => openPage("/personal-info")}
+          />
+
+          {/* VEHICLE DETAILS: DRIVER MODE ONLY */}
+          {isApprovedDriver && (
+            <MenuItem
+              icon="car-sport-outline"
+              title="Vehicle Details"
+              onPress={openVehicleDetails}
+            />
+          )}
+
+          <MenuItem
+            icon="lock-closed-outline"
+            title="Change Password"
+            onPress={() => openPage("/change-password")}
+          />
+
+          <MenuItem
+            icon="information-circle-outline"
+            title="About SeatShare"
+            onPress={() => openPage("/about-seatshare")}
+          />
+
+          <MenuItem
+            icon="log-out-outline"
+            title="Logout"
+            danger
+            onPress={handleLogout}
+          />
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
+// MENU ITEM COMPONENT
+type MenuItemProps = {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  danger?: boolean;
+  onPress: () => void;
+};
+
+function MenuItem({
+  icon,
+  title,
+  danger,
+  onPress,
+}: MenuItemProps) {
+  return (
+    <Pressable style={styles.menuItem} onPress={onPress}>
+      <Ionicons
+        name={icon}
+        size={21}
+        color={danger ? "#D93636" : "#003585"}
+      />
+
+      <Text style={[styles.menuText, danger && styles.dangerText]}>
+        {title}
+      </Text>
+
+      {!danger && (
+        <Ionicons
+          name="chevron-forward"
+          size={19}
+          color="#999"
+        />
+      )}
+    </Pressable>
+  );
+}
+
+// STYLES
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
-    paddingHorizontal: 20,
+    backgroundColor: "#F7F8FA",
   },
 
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: COLORS.white,
+    backgroundColor: "#F7F8FA",
   },
 
-  header: {
-    paddingVertical: 16,
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 30,
   },
 
-  headerTitle: {
-    fontSize: 21,
+  pageTitle: {
+    fontSize: 25,
     fontWeight: "700",
-    color: COLORS.primary,
+    color: "#003585",
+    marginBottom: 24,
   },
 
-  profileSection: {
+  profileHeader: {
+    flexDirection: "row",
     alignItems: "center",
-    paddingTop: 10,
-    paddingBottom: 5,
-    marginBottom: 0,
+    backgroundColor: "#FFFFFF",
+    padding: 16,
+    borderRadius: 14,
+    marginBottom: 25,
   },
 
   avatar: {
-    width: 95,
-    height: 95,
-    borderRadius: 50,
-    backgroundColor: COLORS.primary,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: "#E8EEF8",
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 10,
   },
 
-  userName: {
-    fontSize: 21,
+  avatarText: {
+    fontSize: 25,
     fontWeight: "700",
-    color: COLORS.text,
-    marginBottom: 7,
+    color: "#003585",
   },
 
-  roleBadge: {
-    backgroundColor: "#E8F7EB",
-    paddingHorizontal: 13,
-    paddingVertical: 5,
-    borderRadius: 20,
+  profileInfo: {
+    flex: 1,
+    marginLeft: 13,
   },
 
-  roleText: {
-    color: COLORS.green,
-    fontSize: 12,
-    fontWeight: "600",
+  name: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#202020",
   },
 
-  infoSection: {
-    marginTop: 8,
+  phone: {
+    fontSize: 13,
+    color: "#777",
+    marginTop: 4,
+  },
+
+  editButton: {
+    padding: 8,
+  },
+
+  section: {
+    marginBottom: 25,
   },
 
   sectionTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: "700",
-    color: COLORS.text,
+    color: "#222",
     marginBottom: 12,
   },
 
-  infoCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 14,
-    paddingHorizontal: 15,
-    paddingVertical: 5,
-  },
-
-  infoRow: {
+  switchContainer: {
     flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 14,
-  },
-
-  iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: "#EAF0FA",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 12,
-  },
-
-  infoContent: {
-    flex: 1,
-  },
-
-  infoLabel: {
-    fontSize: 12,
-    color: COLORS.gray,
-    marginBottom: 4,
-  },
-
-  infoValue: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: COLORS.text,
-  },
-
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginLeft: 52,
-  },
-
-  driverSection: {
-    marginTop: 22,
-  },
-
-  driverCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 14,
-    padding: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    elevation: 1,
-  },
-
-  driverIcon: {
-    width: 45,
-    height: 45,
+    backgroundColor: "#E9EBEF",
     borderRadius: 12,
-    backgroundColor: "#E9F7EC",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 12,
+    padding: 5,
   },
 
-  driverContent: {
+  roleButton: {
     flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 9,
+    gap: 7,
   },
 
-  driverTitle: {
+  activeRole: {
+    backgroundColor: "#003585",
+  },
+
+  roleText: {
     fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.text,
+    fontWeight: "600",
+    color: "#555",
   },
 
-  driverSubtitle: {
-    fontSize: 11,
-    color: COLORS.gray,
-    marginTop: 4,
-    lineHeight: 16,
+  activeRoleText: {
+    color: "#FFFFFF",
   },
 
-  switchDriverButton: {
+  switchLoader: {
+    marginTop: 10,
+  },
+
+  menuItem: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.green,
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 15,
+    paddingVertical: 17,
     borderRadius: 12,
-    paddingVertical: 15,
-    paddingHorizontal: 16,
+    marginBottom: 9,
+    gap: 13,
   },
 
-  disabledButton: {
-    opacity: 0.7,
+  menuText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#292929",
   },
 
-  switchDriverText: {
-    color: COLORS.white,
-    fontSize: 15,
-    fontWeight: "700",
-    marginHorizontal: 10,
-  },
-
-  logoutButton: {
-    flexDirection: "row",
-    backgroundColor: "#D93025",
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 25,
-  },
-
-  logoutText: {
-    color: COLORS.white,
-    fontSize: 15,
-    fontWeight: "700",
-    marginLeft: 8,
+  dangerText: {
+    color: "#D93636",
   },
 });

@@ -1,70 +1,84 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   ActivityIndicator,
   StyleSheet,
   Alert,
 } from "react-native";
-
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 
-// Import dashboard components
 import DriverDashboard from "./components/dashboard/driver-dashboard";
 import PassengerDashboard from "./components/dashboard/passenger-dashboard";
+
+type ActiveMode = "driver" | "passenger";
 
 export default function Index() {
   const router = useRouter();
 
-  const [activeMode, setActiveMode] = useState<string | null>(null);
+  const [activeMode, setActiveMode] = useState<ActiveMode | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    checkUser();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
 
-  const checkUser = async () => {
-    try {
-      // Get saved authentication data
-      const token = await AsyncStorage.getItem("token");
-      const userData = await AsyncStorage.getItem("user");
+      const checkUser = async () => {
+        setLoading(true);
 
-      // Check whether user is logged in
-      if (!token || !userData) {
-        router.replace("/(auth)/login");
-        return;
-      }
+        try {
+          const token = await AsyncStorage.getItem("token");
+          const userData = await AsyncStorage.getItem("user");
 
-      // Convert saved user data into object
-      const user = JSON.parse(userData);
+          if (!token || !userData) {
+            router.replace("/(auth)/login");
+            return;
+          }
 
-      // Check admin role
-      if (user.roles?.includes("admin")) {
-        router.replace("/(admin)");
-        return;
-      }
+          const parsed = JSON.parse(userData);
+          const user = parsed.user || parsed.data?.user || parsed;
 
-      // Check active mode
-      if (user.activeMode === "driver") {
-        setActiveMode("driver");
-      } else if (user.activeMode === "passenger") {
-        setActiveMode("passanger");
-      } else {
-        Alert.alert("Error", "Invalid user mode");
-        router.replace("/(auth)/login");
-      }
+          const roles = Array.isArray(user.roles)
+            ? user.roles.map((role: string) => role.toLowerCase())
+            : [];
 
-    } catch (error) {
-      console.log("Error checking user:", error);
+          if (roles.includes("admin")) {
+            router.replace("/(admin)");
+            return;
+          }
 
-      router.replace("/(auth)/login");
-    } finally {
-      setLoading(false);
-    }
-  };
+          if (!isActive) return;
 
-  // Show loading indicator while checking user
+          if (user.activeMode === "driver") {
+            setActiveMode("driver");
+          } else if (user.activeMode === "passenger") {
+            setActiveMode("passenger");
+          } else {
+            Alert.alert("Error", "Invalid user mode");
+            router.replace("/(auth)/login");
+          }
+        } catch (error) {
+          console.log("Error checking user:", error);
+
+          if (isActive) {
+            router.replace("/(auth)/login");
+          }
+        } finally {
+          if (isActive) {
+            setLoading(false);
+          }
+        }
+      };
+
+      checkUser();
+
+      return () => {
+        isActive = false;
+      };
+    }, [router])
+  );
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -73,13 +87,11 @@ export default function Index() {
     );
   }
 
-  // Display driver dashboard
   if (activeMode === "driver") {
     return <DriverDashboard />;
   }
 
-  // Display passenger dashboard
-  if (activeMode === "passanger") {
+  if (activeMode === "passenger") {
     return <PassengerDashboard />;
   }
 
