@@ -1,7 +1,8 @@
-
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
+  ActivityIndicator,
+  Keyboard,
   Pressable,
   ScrollView,
   StatusBar,
@@ -14,7 +15,7 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
-import MapView, { Marker, Polyline, UrlTile } from "react-native-maps";
+import MapView, { Marker, UrlTile } from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 // COLORS
@@ -31,6 +32,7 @@ const COLORS = {
   background: "#FFFFFF",
 };
 
+// STADIA API KEY
 const STADIA_API_KEY = process.env.EXPO_PUBLIC_STADIA_API_KEY;
 
 // COORDINATE TYPE
@@ -39,16 +41,15 @@ type Coordinate = {
   longitude: number;
 };
 
-const INITIAL_PICKUP: Coordinate = {
-  latitude: 27.6915,
-  longitude: 85.342,
+// AUTOCOMPLETE RESULT TYPE
+type PlaceSuggestion = {
+  id: string;
+  name: string;
+  description: string;
+  coordinate: Coordinate;
 };
 
-const INITIAL_DESTINATION: Coordinate = {
-  latitude: 27.6942,
-  longitude: 85.319,
-};
-
+// INITIAL MAP REGION
 const INITIAL_REGION = {
   latitude: 27.693,
   longitude: 85.331,
@@ -76,9 +77,7 @@ function DriverToolCard({
     <Pressable
       style={[
         styles.toolCard,
-        tint === "green"
-          ? styles.greenToolCard
-          : styles.blueToolCard,
+        tint === "green" ? styles.greenToolCard : styles.blueToolCard,
       ]}
       onPress={onPress}
     >
@@ -86,25 +85,14 @@ function DriverToolCard({
         <Ionicons
           name={icon}
           size={25}
-          color={
-            tint === "green"
-              ? COLORS.secondaryGreen
-              : COLORS.primary
-          }
+          color={tint === "green" ? COLORS.secondaryGreen : COLORS.primary}
         />
 
-        <Ionicons
-          name="chevron-forward"
-          size={15}
-          color={COLORS.primary}
-        />
+        <Ionicons name="chevron-forward" size={15} color={COLORS.primary} />
       </View>
 
       <Text style={styles.toolTitle}>{title}</Text>
-
-      <Text style={styles.toolDescription}>
-        {description}
-      </Text>
+      <Text style={styles.toolDescription}>{description}</Text>
     </Pressable>
   );
 }
@@ -113,151 +101,445 @@ function DriverToolCard({
 export default function DriverHomeScreen() {
   const router = useRouter();
 
-  const [pickup, setPickup] = useState(
-    "New Baneshwor, Kathmandu"
+  const mapRef = useRef<MapView | null>(null);
+  const searchRequestId = useRef(0);
+
+  // LOCATION STATES
+  const [startingLocation, setStartingLocation] = useState(
+    "Getting current location...",
   );
 
-  const [destination, setDestination] = useState(
-    "Thapathali, Kathmandu"
-  );
+  const [destination, setDestination] = useState("");
 
-  const [pickupCoordinate, setPickupCoordinate] =
-    useState<Coordinate>(INITIAL_PICKUP);
+  const [startingCoordinate, setStartingCoordinate] =
+    useState<Coordinate | null>(null);
 
   const [destinationCoordinate, setDestinationCoordinate] =
-    useState<Coordinate>(INITIAL_DESTINATION);
+    useState<Coordinate | null>(null);
 
   const [activeField, setActiveField] = useState<
-    "pickup" | "destination"
-  >("pickup");
+    "startingLocation" | "destination"
+  >("startingLocation");
 
   const [activeTab, setActiveTab] = useState("Home");
 
-  const [isOnline, setIsOnline] = useState(true);
+  // KEYBOARD STATE
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // AUTOCOMPLETE STATES
+  const [searchQuery, setSearchQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+
+  // HIDE BOTTOM NAVIGATION WHEN KEYBOARD OPENS
+  useEffect(() => {
+    const showSubscription = Keyboard.addListener("keyboardDidShow", () =>
+      setKeyboardVisible(true),
+    );
+
+    const hideSubscription = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardVisible(false),
+    );
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
 
   // PLACEHOLDER NAVIGATION
   const showComingSoon = (screen: string) => {
-    Alert.alert(
-      screen,
-      `${screen} screen will be connected soon.`
-    );
+    Alert.alert(screen, `${screen} screen will be connected soon.`);
   };
 
   // REVERSE GEOCODING
-  const reverseGeocode = async (
-    coordinate: Coordinate
-  ) => {
+  const reverseGeocode = async (coordinate: Coordinate) => {
     try {
-      const results =
-        await Location.reverseGeocodeAsync(coordinate);
-
+      const results = await Location.reverseGeocodeAsync(coordinate);
       const place = results[0];
 
       if (!place) return "Selected Location";
 
-      return [
-        place.name,
-        place.street,
-        place.subregion,
-        place.city,
-      ]
-        .filter(Boolean)
-        .filter(
-          (value, index, array) =>
-            array.indexOf(value) === index
-        )
-        .join(", ") || "Selected Location";
-    } catch {
+      return (
+        [place.name, place.street, place.subregion, place.city]
+          .filter(Boolean)
+          .filter((value, index, array) => array.indexOf(value) === index)
+          .join(", ") || "Selected Location"
+      );
+    } catch (error) {
+      console.log("Reverse geocoding error:", error);
       return "Selected Location";
     }
   };
 
-  // SELECT LOCATION FROM MAP
-  const handleMapPress = async (
-    coordinate: Coordinate
-  ) => {
-    const placeName = await reverseGeocode(coordinate);
+  // STADIA LOCATION SEARCH
+  useEffect(() => {
+    const requestId = ++searchRequestId.current;
 
-    if (activeField === "pickup") {
-      setPickupCoordinate(coordinate);
-      setPickup(placeName);
-    } else {
-      setDestinationCoordinate(coordinate);
-      setDestination(placeName);
+    setIsSearching(false);
+    setSearchError("");
+
+    if (searchQuery.trim().length < 3) {
+      setSuggestions([]);
+      return;
     }
+
+    if (!STADIA_API_KEY) {
+      setSuggestions([]);
+      setSearchError("Stadia API key is missing. Check your .env file.");
+      return;
+    }
+
+    const timeout = setTimeout(async () => {
+      try {
+        setIsSearching(true);
+        setSuggestions([]);
+
+        const focus = startingCoordinate || {
+          latitude: 27.7172,
+          longitude: 85.324,
+        };
+
+        // Use v1 because it returns geometry.coordinates.
+        const params =
+          `?text=${encodeURIComponent(searchQuery.trim())}` +
+          "&lang=en" +
+          "&boundary.country=NP" +
+          `&focus.point.lat=${focus.latitude}` +
+          `&focus.point.lon=${focus.longitude}` +
+          "&size=7" +
+          `&api_key=${encodeURIComponent(STADIA_API_KEY)}`;
+
+        // FIRST: AUTOCOMPLETE SEARCH
+        let response = await fetch(
+          `https://api.stadiamaps.com/geocoding/v1/autocomplete${params}`,
+        );
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Search error ${response.status}: ${errorText}`);
+        }
+
+        let data = await response.json();
+
+        // SECOND: NORMAL SEARCH IF AUTOCOMPLETE RETURNS NO RESULTS
+        if (!data.features || data.features.length === 0) {
+          response = await fetch(
+            `https://api.stadiamaps.com/geocoding/v1/search${params}`,
+          );
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(
+              `Location search error ${response.status}: ${errorText}`,
+            );
+          }
+
+          data = await response.json();
+        }
+
+        // IGNORE OLD REQUESTS
+        if (requestId !== searchRequestId.current) return;
+
+        // CONVERT API RESULTS
+        const results: PlaceSuggestion[] = (data.features || [])
+          .filter((feature: any) => {
+            const coordinates = feature.geometry?.coordinates;
+
+            return (
+              Array.isArray(coordinates) &&
+              coordinates.length >= 2 &&
+              Number.isFinite(Number(coordinates[0])) &&
+              Number.isFinite(Number(coordinates[1]))
+            );
+          })
+          .map((feature: any, index: number) => {
+            const [longitude, latitude] = feature.geometry.coordinates;
+            const properties = feature.properties || {};
+
+            return {
+              id: properties.gid || `${index}-${latitude}-${longitude}`,
+
+              name:
+                properties.name ||
+                properties.label ||
+                properties.locality ||
+                "Selected Location",
+
+              description:
+                properties.coarse_location ||
+                properties.locality ||
+                properties.region ||
+                properties.label ||
+                "Nepal",
+
+              coordinate: {
+                latitude: Number(latitude),
+                longitude: Number(longitude),
+              },
+            };
+          });
+
+        console.log("Location search results:", results.length);
+
+        setSuggestions(results);
+
+        if (results.length === 0) {
+          console.log("Stadia response:", JSON.stringify(data, null, 2));
+        }
+      } catch (error) {
+        console.log("Location search error:", error);
+
+        if (requestId === searchRequestId.current) {
+          setSuggestions([]);
+
+          setSearchError(
+            error instanceof Error
+              ? error.message
+              : "Unable to search locations.",
+          );
+        }
+      } finally {
+        if (requestId === searchRequestId.current) {
+          setIsSearching(false);
+        }
+      }
+    }, 500);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [searchQuery, startingCoordinate]);
+
+  // SELECT A SUGGESTED LOCATION
+  const selectSuggestion = (
+    suggestion: PlaceSuggestion,
+    field: "startingLocation" | "destination",
+  ) => {
+    const coordinate = suggestion.coordinate;
+
+    if (field === "startingLocation") {
+      setStartingLocation(suggestion.name);
+      setStartingCoordinate(coordinate);
+    } else {
+      setDestination(suggestion.name);
+      setDestinationCoordinate(coordinate);
+    }
+
+    setSuggestions([]);
+    setSearchQuery("");
+    setSearchError("");
+    setIsSearching(false);
+
+    Keyboard.dismiss();
+
+    mapRef.current?.animateToRegion(
+      {
+        latitude: coordinate.latitude,
+        longitude: coordinate.longitude,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      },
+      800,
+    );
   };
 
-  // CURRENT LOCATION
+  // RENDER SEARCH SUGGESTIONS
+  const renderSuggestions = (field: "startingLocation" | "destination") => {
+    if (activeField !== field) return null;
+    if (searchQuery.trim().length < 3) return null;
+
+    if (isSearching) {
+      return (
+        <View style={styles.searchMessage}>
+          <ActivityIndicator size="small" color={COLORS.primary} />
+          <Text style={styles.searchMessageText}>Searching locations...</Text>
+        </View>
+      );
+    }
+
+    if (searchError) {
+      return (
+        <View style={styles.searchMessage}>
+          <Ionicons name="alert-circle-outline" size={17} color="#D32F2F" />
+
+          <Text
+            style={[styles.searchMessageText, { color: "#D32F2F", flex: 1 }]}
+          >
+            {searchError}
+          </Text>
+        </View>
+      );
+    }
+
+    if (suggestions.length === 0) {
+      return (
+        <View style={styles.searchMessage}>
+          <Text style={styles.searchMessageText}>
+            No matching locations found.
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.suggestionsContainer}>
+        {suggestions.map((item) => (
+          <Pressable
+            key={item.id}
+            style={styles.suggestionItem}
+            onPress={() => selectSuggestion(item, field)}
+          >
+            <View style={styles.suggestionIcon}>
+              <Ionicons
+                name="location-outline"
+                size={18}
+                color={COLORS.primary}
+              />
+            </View>
+
+            <View style={styles.suggestionTextContainer}>
+              <Text style={styles.suggestionName} numberOfLines={1}>
+                {item.name}
+              </Text>
+
+              <Text style={styles.suggestionDescription} numberOfLines={1}>
+                {item.description}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    );
+  };
+
+  // GET CURRENT LOCATION
   const useCurrentLocation = async () => {
     try {
-      const permission =
-        await Location.requestForegroundPermissionsAsync();
+      const permission = await Location.requestForegroundPermissionsAsync();
 
       if (permission.status !== "granted") {
         Alert.alert(
           "Permission Required",
-          "Please allow location access."
+          "Please allow SeatShare to access your location.",
         );
         return;
       }
 
-      const current =
-        await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
+      const current = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
 
-      const coordinate = {
+      const coordinate: Coordinate = {
         latitude: current.coords.latitude,
         longitude: current.coords.longitude,
       };
 
       const placeName = await reverseGeocode(coordinate);
 
-      setPickupCoordinate(coordinate);
+      setStartingCoordinate(coordinate);
 
-      setPickup(
-        placeName === "Selected Location"
-          ? "Current Location"
-          : placeName
+      setStartingLocation(
+        placeName === "Selected Location" ? "Current Location" : placeName,
       );
 
-      setActiveField("pickup");
-    } catch {
+      setActiveField("startingLocation");
+      setSuggestions([]);
+      setSearchQuery("");
+      setSearchError("");
+
+      mapRef.current?.animateToRegion(
+        {
+          latitude: coordinate.latitude,
+          longitude: coordinate.longitude,
+          latitudeDelta: 0.01,
+          longitudeDelta: 0.01,
+        },
+        1000,
+      );
+    } catch (error) {
+      console.log("Current location error:", error);
+
       Alert.alert(
         "Location Error",
-        "Unable to get your current location."
+        "Unable to get your current location. Please check your GPS.",
       );
     }
   };
 
-  // SWAP PICKUP AND DESTINATION
+  // GET LOCATION WHEN DASHBOARD OPENS
+  useEffect(() => {
+    useCurrentLocation();
+  }, []);
+
+  // SELECT LOCATION FROM MAP
+  const handleMapPress = async (coordinate: Coordinate) => {
+    const placeName = await reverseGeocode(coordinate);
+
+    if (activeField === "startingLocation") {
+      setStartingCoordinate(coordinate);
+      setStartingLocation(placeName);
+    } else {
+      setDestinationCoordinate(coordinate);
+      setDestination(placeName);
+    }
+
+    setSuggestions([]);
+    setSearchQuery("");
+    setSearchError("");
+  };
+
+  // SWAP LOCATIONS
   const swapLocations = () => {
-    const oldPickup = pickup;
-    const oldCoordinate = pickupCoordinate;
+    const oldLocation = startingLocation;
+    const oldCoordinate = startingCoordinate;
 
-    setPickup(destination);
-    setDestination(oldPickup);
+    setStartingLocation(destination);
+    setDestination(oldLocation);
 
-    setPickupCoordinate(destinationCoordinate);
+    setStartingCoordinate(destinationCoordinate);
     setDestinationCoordinate(oldCoordinate);
 
-    setActiveField("pickup");
+    setSuggestions([]);
+    setSearchQuery("");
+    setSearchError("");
+    setActiveField("startingLocation");
   };
 
   // CREATE RIDE
   const createRide = () => {
-    if (!pickup.trim() || !destination.trim()) {
+    if (
+      !startingLocation.trim() ||
+      startingLocation === "Getting current location..." ||
+      !destination.trim()
+    ) {
       Alert.alert(
-        "Missing Location",
-        "Please select both pickup and destination."
+        "Missing Locations",
+        "Please enter both Starting Location and Destination before continuing.",
       );
       return;
     }
 
-    Alert.alert(
-      "Create Ride",
-      `Pickup: ${pickup}\nDestination: ${destination}`
-    );
+    if (!startingCoordinate || !destinationCoordinate) {
+      Alert.alert(
+        "Select Locations",
+        "Please select both locations from the suggestions or tap their positions on the map.",
+      );
+      return;
+    }
+
+    router.push({
+      pathname: "/(tabs)/(driver)/create-ride",
+      params: {
+        startingLocation,
+        destination,
+        startingLatitude: String(startingCoordinate.latitude),
+        startingLongitude: String(startingCoordinate.longitude),
+        destinationLatitude: String(destinationCoordinate.latitude),
+        destinationLongitude: String(destinationCoordinate.longitude),
+      },
+    });
   };
 
   // BOTTOM NAVIGATION
@@ -274,31 +556,20 @@ export default function DriverHomeScreen() {
     }
   };
 
-  const routeCoordinates = [
-    pickupCoordinate,
-    destinationCoordinate,
-  ];
-
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#FFFFFF"
-      />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.scrollContent}
       >
         {/* HEADER */}
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <Ionicons
-              name="car-sport"
-              size={39}
-              color={COLORS.primary}
-            />
+            <Ionicons name="car-sport" size={39} color={COLORS.primary} />
 
             <View style={styles.headerText}>
               <Text style={styles.logoName}>
@@ -306,94 +577,97 @@ export default function DriverHomeScreen() {
                 <Text style={{ color: "#24A66A" }}>Share</Text>
               </Text>
 
-              <Text style={styles.tagline}>
-                Ride Together, Go Further
-              </Text>
+              <Text style={styles.tagline}>Ride Together, Go Further</Text>
             </View>
           </View>
 
-          {/* NOTIFICATION */}
           <Pressable
             style={styles.notificationButton}
             onPress={() => showComingSoon("Notifications")}
           >
-            <Ionicons
-              name="notifications"
-              size={23}
-              color={COLORS.primary}
-            />
-
+            <Ionicons name="notifications" size={23} color={COLORS.primary} />
             <View style={styles.notificationDot} />
           </Pressable>
         </View>
 
         {/* GREETING */}
         <View style={styles.greetingContainer}>
-          <Text style={styles.greeting}>
-            Hello, Driver!
-          </Text>
-
+          <Text style={styles.greeting}>Hello, Driver!</Text>
           <Text style={styles.subtitle}>
             Plan your rides and manage your journey
           </Text>
         </View>
 
-        {/* PICKUP AND DESTINATION */}
+        {/* LOCATIONS */}
         <View style={styles.locationCard}>
           <View style={styles.locationInputs}>
             <View style={styles.locationIconColumn}>
               <View style={styles.pickupDot} />
-
               <View style={styles.dottedLine} />
-
-              <Ionicons
-                name="location"
-                size={23}
-                color={COLORS.primary}
-              />
+              <Ionicons name="location" size={23} color={COLORS.primary} />
             </View>
 
             <View style={styles.inputColumn}>
-              <Text style={styles.inputLabel}>
-                Pickup Location
-              </Text>
+              {/* STARTING LOCATION */}
+              <Text style={styles.inputLabel}>Starting Location</Text>
 
               <View style={styles.inputRow}>
                 <TextInput
                   style={styles.locationInput}
-                  value={pickup}
-                  onChangeText={setPickup}
-                  onFocus={() => setActiveField("pickup")}
-                  placeholder="Enter pickup location"
+                  value={startingLocation}
+                  onChangeText={(value) => {
+                    setStartingLocation(value);
+                    setStartingCoordinate(null);
+                    setActiveField("startingLocation");
+                    setSearchQuery(value);
+                    setSearchError("");
+                  }}
+                  onFocus={() => {
+                    setActiveField("startingLocation");
+                    setSearchQuery(startingLocation);
+                  }}
+                  placeholder="Enter starting location"
                   placeholderTextColor="#888888"
                   returnKeyType="next"
                 />
 
-                {pickup.length > 0 && (
-                  <Pressable onPress={() => setPickup("")}>
-                    <Ionicons
-                      name="close-circle"
-                      size={17}
-                      color="#AAAAAA"
-                    />
+                {startingLocation.length > 0 && (
+                  <Pressable
+                    onPress={() => {
+                      setStartingLocation("");
+                      setStartingCoordinate(null);
+                      setSearchQuery("");
+                      setSuggestions([]);
+                      setSearchError("");
+                    }}
+                  >
+                    <Ionicons name="close-circle" size={17} color="#AAAAAA" />
                   </Pressable>
                 )}
               </View>
 
+              {renderSuggestions("startingLocation")}
+
               <View style={styles.inputDivider} />
 
-              <Text style={styles.inputLabel}>
-                Destination
-              </Text>
+              {/* DESTINATION */}
+              <Text style={styles.inputLabel}>Destination</Text>
 
               <View style={styles.inputRow}>
                 <TextInput
                   style={styles.locationInput}
                   value={destination}
-                  onChangeText={setDestination}
-                  onFocus={() =>
-                    setActiveField("destination")
-                  }
+                  onChangeText={(value) => {
+                    setDestination(value);
+                    setDestinationCoordinate(null);
+                    setActiveField("destination");
+                    setSearchQuery(value);
+                    setSearchError("");
+                  }}
+                  onFocus={() => {
+                    setActiveField("destination");
+                    setSearchQuery(destination);
+                  }}
                   placeholder="Enter destination"
                   placeholderTextColor="#888888"
                   returnKeyType="done"
@@ -401,22 +675,24 @@ export default function DriverHomeScreen() {
 
                 {destination.length > 0 && (
                   <Pressable
-                    onPress={() => setDestination("")}
+                    onPress={() => {
+                      setDestination("");
+                      setDestinationCoordinate(null);
+                      setSearchQuery("");
+                      setSuggestions([]);
+                      setSearchError("");
+                    }}
                   >
-                    <Ionicons
-                      name="close-circle"
-                      size={17}
-                      color="#AAAAAA"
-                    />
+                    <Ionicons name="close-circle" size={17} color="#AAAAAA" />
                   </Pressable>
                 )}
               </View>
+
+              {renderSuggestions("destination")}
             </View>
 
-            <Pressable
-              style={styles.swapButton}
-              onPress={swapLocations}
-            >
+            {/* SWAP LOCATIONS */}
+            <Pressable style={styles.swapButton} onPress={swapLocations}>
               <Ionicons
                 name="swap-vertical-outline"
                 size={22}
@@ -429,60 +705,53 @@ export default function DriverHomeScreen() {
         {/* MAP */}
         <View style={styles.mapContainer}>
           <MapView
+            ref={mapRef}
             style={styles.map}
             initialRegion={INITIAL_REGION}
             mapType="none"
-            onPress={(event) =>
-              handleMapPress(
-                event.nativeEvent.coordinate
-              )
-            }
+            zoomEnabled
+            scrollEnabled
+            pitchEnabled
+            rotateEnabled
+            onPress={(event) => handleMapPress(event.nativeEvent.coordinate)}
           >
             {STADIA_API_KEY ? (
               <UrlTile
-                urlTemplate={`https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png?api_key=${STADIA_API_KEY}`}
+                urlTemplate={`https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png?api_key=${STADIA_API_KEY}`}
                 maximumZ={20}
                 tileSize={256}
-                zIndex={-1}
+                zIndex={1}
               />
             ) : null}
 
-            <Marker
-              coordinate={pickupCoordinate}
-              title="Pickup Location"
-              description={pickup}
-              pinColor={COLORS.green}
-            />
+            {startingCoordinate && (
+              <Marker
+                coordinate={startingCoordinate}
+                title="Starting Location"
+                description={startingLocation}
+                pinColor={COLORS.green}
+              />
+            )}
 
-            <Marker
-              coordinate={destinationCoordinate}
-              title="Destination"
-              description={destination}
-              pinColor={COLORS.primary}
-            />
-
-            <Polyline
-              coordinates={routeCoordinates}
-              strokeColor={COLORS.primary}
-              strokeWidth={4}
-            />
+            {destinationCoordinate && (
+              <Marker
+                coordinate={destinationCoordinate}
+                title="Destination"
+                description={destination}
+                pinColor={COLORS.primary}
+              />
+            )}
           </MapView>
 
           <Pressable
             style={styles.mapControlButton}
             onPress={useCurrentLocation}
           >
-            <Ionicons
-              name="locate-outline"
-              size={21}
-              color={COLORS.primary}
-            />
+            <Ionicons name="locate-outline" size={21} color={COLORS.primary} />
           </Pressable>
 
           <View style={styles.mapCityLabel}>
-            <Text style={styles.mapCityText}>
-              Kathmandu
-            </Text>
+            <Text style={styles.mapCityText}>SeatShare Map</Text>
           </View>
 
           <Pressable
@@ -490,22 +759,18 @@ export default function DriverHomeScreen() {
             onPress={() =>
               Alert.alert(
                 "Change Location",
-                `Select ${activeField}, then tap the map.`
+                `Select ${
+                  activeField === "startingLocation"
+                    ? "Starting Location"
+                    : "Destination"
+                }, then tap the map.`,
               )
             }
           >
-            <Ionicons
-              name="map-outline"
-              size={13}
-              color={COLORS.primary}
-            />
-
-            <Text style={styles.mapHintText}>
-              Tap to change location
-            </Text>
+            <Ionicons name="map-outline" size={13} color={COLORS.primary} />
+            <Text style={styles.mapHintText}>Tap to change location</Text>
           </Pressable>
 
-          {/* MAP ATTRIBUTION */}
           <View style={styles.mapAttribution}>
             <Text style={styles.attributionText}>
               © Stadia Maps © OpenMapTiles © OpenStreetMap
@@ -513,94 +778,16 @@ export default function DriverHomeScreen() {
           </View>
         </View>
 
-        {/* TRIP INFORMATION */}
-        <View style={styles.tripInfoRow}>
-          <View style={styles.tripInfoItem}>
-            <Ionicons
-              name="navigate"
-              size={18}
-              color={COLORS.primary}
-            />
-
-            <View>
-              <Text style={styles.tripInfoValue}>
-                5.8 km
-              </Text>
-
-              <Text style={styles.tripInfoLabel}>
-                Distance
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.tripDivider} />
-
-          <View style={styles.tripInfoItem}>
-            <Ionicons
-              name="time-outline"
-              size={18}
-              color={COLORS.primary}
-            />
-
-            <View>
-              <Text style={styles.tripInfoValue}>
-                18 min
-              </Text>
-
-              <Text style={styles.tripInfoLabel}>
-                Est. Time
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.tripDivider} />
-
-          <View style={styles.tripInfoItem}>
-            <Ionicons
-              name="wallet-outline"
-              size={18}
-              color={COLORS.primary}
-            />
-
-            <View>
-              <Text style={styles.tripInfoValue}>
-                NPR 100
-              </Text>
-
-              <Text style={styles.tripInfoLabel}>
-                Estimated Fare
-              </Text>
-            </View>
-          </View>
-        </View>
-
         {/* CREATE RIDE */}
-        <Pressable
-          style={styles.createRideButton}
-          onPress={createRide}
-        >
-          <Ionicons
-            name="car-sport"
-            size={20}
-            color="#FFFFFF"
-          />
-
-          <Text style={styles.createRideText}>
-            Create Ride
-          </Text>
-
-          <Ionicons
-            name="arrow-forward"
-            size={19}
-            color="#FFFFFF"
-          />
+        <Pressable style={styles.createRideButton} onPress={createRide}>
+          <Ionicons name="car-sport" size={20} color="#FFFFFF" />
+          <Text style={styles.createRideText}>Create Ride</Text>
+          <Ionicons name="arrow-forward" size={19} color="#FFFFFF" />
         </Pressable>
 
         {/* DRIVER TOOLS */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            Your Driver Tools
-          </Text>
+          <Text style={styles.sectionTitle}>Your Driver Tools</Text>
         </View>
 
         <View style={styles.toolsRow}>
@@ -623,62 +810,53 @@ export default function DriverHomeScreen() {
             icon="people"
             title="Manage Bookings"
             description="View passenger requests"
-            onPress={() =>
-              showComingSoon("Manage Bookings")
-            }
+            onPress={() => showComingSoon("Manage Bookings")}
           />
         </View>
 
         <View style={{ height: 12 }} />
       </ScrollView>
 
-      {/* BOTTOM NAVIGATION */}
-      <View style={styles.bottomNav}>
-        {[
-          { name: "Home", icon: "home" },
-          { name: "My Rides", icon: "car-sport" },
-          { name: "History", icon: "time-outline" },
-          { name: "Profile", icon: "person-outline" },
-        ].map((item) => {
-          const selected = activeTab === item.name;
+      {/* BOTTOM NAVIGATION - HIDDEN WHILE KEYBOARD IS OPEN */}
+      {!keyboardVisible && (
+        <View style={styles.bottomNav}>
+          {[
+            { name: "Home", icon: "home" },
+            { name: "My Rides", icon: "car-sport" },
+            { name: "History", icon: "time-outline" },
+            { name: "Profile", icon: "person-outline" },
+          ].map((item) => {
+            const selected = activeTab === item.name;
 
-          return (
-            <Pressable
-              key={item.name}
-              style={styles.tabItem}
-              onPress={() => handleTabPress(item.name)}
-            >
-              <Ionicons
-                name={
-                  item.icon as keyof typeof Ionicons.glyphMap
-                }
-                size={22}
-                color={
-                  selected ? COLORS.primary : "#888888"
-                }
-              />
-
-              <Text
-                style={[
-                  styles.tabText,
-                  selected && styles.activeTabText,
-                ]}
+            return (
+              <Pressable
+                key={item.name}
+                style={styles.tabItem}
+                onPress={() => handleTabPress(item.name)}
               >
-                {item.name}
-              </Text>
+                <Ionicons
+                  name={item.icon as keyof typeof Ionicons.glyphMap}
+                  size={22}
+                  color={selected ? COLORS.primary : "#888888"}
+                />
 
-              {selected && (
-                <View style={styles.activeTabLine} />
-              )}
-            </Pressable>
-          );
-        })}
-      </View>
+                <Text
+                  style={[styles.tabText, selected && styles.activeTabText]}
+                >
+                  {item.name}
+                </Text>
+
+                {selected && <View style={styles.activeTabLine} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
-// COMPLETE STYLES
+// STYLES
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -777,6 +955,7 @@ const styles = StyleSheet.create({
     },
     shadowOpacity: 0.12,
     shadowRadius: 5,
+    zIndex: 5,
   },
 
   locationInputs: {
@@ -846,9 +1025,69 @@ const styles = StyleSheet.create({
     marginLeft: 7,
   },
 
+  // AUTOCOMPLETE
+  suggestionsContainer: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    marginTop: 5,
+    marginBottom: 8,
+    overflow: "hidden",
+    elevation: 3,
+  },
+
+  suggestionItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F1F1",
+  },
+
+  suggestionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.lightBlue,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 9,
+  },
+
+  suggestionTextContainer: {
+    flex: 1,
+  },
+
+  suggestionName: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.text,
+  },
+
+  suggestionDescription: {
+    fontSize: 10,
+    color: COLORS.secondaryText,
+    marginTop: 3,
+  },
+
+  searchMessage: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 5,
+  },
+
+  searchMessageText: {
+    fontSize: 11,
+    color: COLORS.secondaryText,
+  },
+
   // MAP
   mapContainer: {
-    height: 220,
+    height: 320,
     marginHorizontal: -15,
     borderRadius: 0,
     overflow: "hidden",
@@ -923,61 +1162,16 @@ const styles = StyleSheet.create({
     color: "#333333",
   },
 
-  // TRIP INFORMATION
-  tripInfoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-around",
-    backgroundColor: COLORS.white,
-    borderRadius: 12,
-    paddingVertical: 11,
-    marginTop: 9,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    elevation: 2,
-    shadowColor: "#000000",
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-  },
-
-  tripInfoItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-
-  tripInfoValue: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.primary,
-  },
-
-  tripInfoLabel: {
-    fontSize: 9,
-    color: COLORS.secondaryText,
-    marginTop: 2,
-  },
-
-  tripDivider: {
-    width: 1,
-    height: 29,
-    backgroundColor: COLORS.border,
-  },
-
   // CREATE RIDE
   createRideButton: {
-    height: 43,
+    height: 45,
     backgroundColor: COLORS.green,
     borderRadius: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
+    marginTop: 12,
     elevation: 3,
   },
 
